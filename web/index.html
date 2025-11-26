@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>co-proxy admin</title>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; padding: 0; background: #f5f7fb; color: #0f172a; }
+    header { background: linear-gradient(120deg, #0ea5e9, #6366f1); color: #fff; padding: 16px 24px; }
+    main { padding: 20px 24px 60px; max-width: 1100px; margin: 0 auto; }
+    h1 { margin: 0; }
+    section { background: #fff; border-radius: 10px; box-shadow: 0 10px 24px rgba(15,23,42,0.08); margin: 18px 0; padding: 16px 18px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    th { font-size: 13px; color: #475569; }
+    button { border: none; padding: 8px 12px; border-radius: 8px; background: #0ea5e9; color: #fff; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #cbd5e1; color: #0f172a; }
+    button.danger { background: #ef4444; }
+    input, select, textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 14px; }
+    form .row { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 12px; margin-top: 10px; }
+    textarea { min-height: 90px; font-family: monospace; }
+    .muted { color: #64748b; font-size: 13px; }
+    .actions { display: flex; gap: 8px; }
+    .pill { background: #e0f2fe; color: #075985; padding: 6px 10px; border-radius: 999px; font-weight: 600; display: inline-block; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>co-proxy 控制台</h1>
+    <div class="muted">管理用户、出口 IP 状态与 OpenAPI</div>
+  </header>
+  <main>
+    <section>
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <div>
+          <strong>出口 IP</strong>
+          <div class="muted" id="exit-meta"></div>
+        </div>
+        <div class="pill" id="exit-ip">--</div>
+        <button onclick="refreshExitIP()">手动刷新</button>
+      </div>
+      <div class="muted" style="margin-top:8px;">若多个出口 API，按配置顺序尝试，失败则自动切换。</div>
+    </section>
+
+    <section>
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong>用户与后端</strong>
+        <a href="/openapi.html" target="_blank" class="muted">OpenAPI</a>
+      </div>
+      <table>
+        <thead>
+          <tr><th>用户名</th><th>组别</th><th>后端类型</th><th>后端参数</th><th>操作</th></tr>
+        </thead>
+        <tbody id="user-table">
+          <tr><td colspan="5" class="muted">加载中...</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <strong>新增 / 编辑用户</strong>
+      <form id="user-form">
+        <div class="row">
+          <div>
+            <label>用户名</label>
+            <input name="username" required>
+          </div>
+          <div>
+            <label>组别(从配置选择)</label>
+            <input name="group" list="countries" placeholder="SG" autocomplete="off">
+            <datalist id="countries"></datalist>
+          </div>
+          <div>
+            <label>密码</label>
+            <div style="display:flex; gap:6px;">
+              <input name="password" type="text" required>
+              <button type="button" class="secondary" onclick="genPassword()">生成</button>
+            </div>
+          </div>
+          <div>
+            <label>后端类型</label>
+            <select name="backendType" onchange="toggleBackendFields()">
+              <option value="socks5">socks5</option>
+              <option value="ssh">ssh</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div style="grid-column:1/-1;">
+            <div id="socks5-fields">
+              <label>SOCKS5 地址</label>
+              <input name="socks5Address" placeholder="1.2.3.4:1080">
+              <label>SOCKS5 用户名</label>
+              <input name="socks5User" placeholder="可选">
+              <label>SOCKS5 密码</label>
+              <input name="socks5Pass" placeholder="可选">
+            </div>
+            <div id="ssh-fields" style="display:none;">
+              <label>SSH 地址</label>
+              <input name="sshAddress" placeholder="1.2.3.4:22">
+              <label>SSH 用户名</label>
+              <input name="sshUser" placeholder="root">
+              <label>SSH 密码</label>
+              <input name="sshPass">
+            </div>
+            <textarea name="backendParams" hidden></textarea>
+            <div class="muted">后端类型不同字段不同；无需手写 JSON。</div>
+          </div>
+        </div>
+        <div class="actions" style="margin-top:12px;">
+          <button type="submit">保存</button>
+          <button type="button" class="secondary" onclick="resetForm()">重置</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <script>
+    const tableBody = document.getElementById('user-table');
+    const form = document.getElementById('user-form');
+
+    async function loadUsers() {
+      tableBody.innerHTML = '<tr><td colspan="4" class="muted">加载中...</td></tr>';
+      try {
+        const res = await fetch('/api/users');
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          tableBody.innerHTML = '<tr><td colspan="5" class="muted">暂无数据</td></tr>';
+          return;
+        }
+        tableBody.innerHTML = data.map(u => `
+          <tr>
+            <td>${escapeHtml(u.username)}</td>
+            <td>${escapeHtml(u.group || '')}</td>
+            <td>${escapeHtml(u.backendType || 'direct')}</td>
+            <td><code>${escapeHtml(u.backendParams || '')}</code></td>
+            <td class="actions">
+              <button class="secondary" onclick='editUser(${JSON.stringify(u)})'>编辑</button>
+              <button class="danger" onclick='removeUser("${encodeURIComponent(u.username)}")'>删除</button>
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        tableBody.innerHTML = `<tr><td colspan="4" class="muted">加载失败: ${err}</td></tr>`;
+      }
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = collectPayload();
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        alert('保存失败: ' + await res.text());
+        return;
+      }
+      resetForm();
+      loadUsers();
+    });
+
+    function editUser(user) {
+      form.username.value = user.username || '';
+      form.group.value = user.group || '';
+      form.password.value = user.password || '';
+      form.backendType.value = user.backendType || 'socks5';
+      form.backendParams.value = user.backendParams || '';
+      applyBackendParams();
+    }
+
+    async function removeUser(nameEnc) {
+      const username = decodeURIComponent(nameEnc);
+      if (!confirm('删除用户 ' + username + ' ?')) return;
+      const res = await fetch('/api/users/' + encodeURIComponent(username), { method: 'DELETE' });
+      if (!res.ok) {
+        alert('删除失败: ' + await res.text());
+        return;
+      }
+      loadUsers();
+    }
+
+    function resetForm() {
+      form.reset();
+      form.backendType.value = 'socks5';
+      toggleBackendFields();
+    }
+
+    async function refreshExitIP() {
+      const res = await fetch('/api/exit-ip');
+      const data = await res.json();
+      document.getElementById('exit-ip').textContent = data.ip || '--';
+      const meta = [];
+      if (data.source) meta.push('来源: ' + data.source);
+      if (data.checked_at) meta.push('更新时间: ' + new Date(data.checked_at).toLocaleString());
+      if (data.last_error) meta.push('错误: ' + data.last_error);
+      document.getElementById('exit-meta').textContent = meta.join(' | ');
+    }
+
+    function escapeHtml(str) {
+      return (str || '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+
+    function collectPayload() {
+      const backendType = form.backendType.value;
+      const payload = {
+        username: form.username.value.trim(),
+        password: form.password.value,
+        group: form.group.value.trim(),
+        backendType: backendType
+      };
+      if (backendType === 'socks5') {
+        payload.backendParams = JSON.stringify({
+          address: form.socks5Address.value.trim(),
+          username: form.socks5User.value.trim(),
+          password: form.socks5Pass.value.trim()
+        });
+      } else if (backendType === 'ssh') {
+        payload.backendParams = JSON.stringify({
+          address: form.sshAddress.value.trim(),
+          username: form.sshUser.value.trim(),
+          password: form.sshPass.value.trim()
+        });
+      } else {
+        payload.backendParams = form.backendParams.value.trim();
+      }
+      return payload;
+    }
+
+    function applyBackendParams() {
+      const backendType = form.backendType.value;
+      toggleBackendFields();
+      try {
+        const params = JSON.parse(form.backendParams.value || '{}');
+        if (backendType === 'socks5') {
+          form.socks5Address.value = params.address || '';
+          form.socks5User.value = params.username || '';
+          form.socks5Pass.value = params.password || '';
+        } else if (backendType === 'ssh') {
+          form.sshAddress.value = params.address || '';
+          form.sshUser.value = params.username || '';
+          form.sshPass.value = params.password || '';
+        }
+      } catch (_) {}
+    }
+
+    function toggleBackendFields() {
+      const type = form.backendType.value;
+      document.getElementById('socks5-fields').style.display = type === 'socks5' ? 'block' : 'none';
+      document.getElementById('ssh-fields').style.display = type === 'ssh' ? 'block' : 'none';
+    }
+
+    function genPassword() {
+      form.password.value = Math.random().toString(36).slice(2, 10);
+    }
+
+    async function loadCountries() {
+      try {
+        const res = await fetch('/api/countries');
+        const data = await res.json();
+        const dl = document.getElementById('countries');
+        dl.innerHTML = data.map(c => `<option value="${c.code}">${c.name}</option>`).join('');
+      } catch (e) {
+        console.error('load countries fail', e);
+      }
+    }
+
+    loadUsers();
+    refreshExitIP();
+    loadCountries();
+    toggleBackendFields();
+  </script>
+</body>
+</html>

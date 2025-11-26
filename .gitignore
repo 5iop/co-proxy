@@ -1,0 +1,25 @@
+# Binary
+co-proxy
+co-proxy.exe
+co-proxy-*
+
+# Database
+data/
+*.db
+
+# Config (may contain secrets)
+config.yaml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test
+*.test
+coverage.out

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>co-proxy OpenAPI</title>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; padding: 24px; background: #0f172a; color: #e2e8f0; }
+    pre { background: #1e293b; padding: 16px; border-radius: 10px; overflow-x: auto; }
+    h1 { margin-top: 0; }
+  </style>
+</head>
+<body>
+  <h1>OpenAPI</h1>
+  <p>下方为 /openapi.json 的实时内容，可配合其他工具导入。</p>
+  <pre id="spec">加载中...</pre>
+  <script>
+    fetch('/openapi.json')
+      .then(r => r.json())
+      .then(data => {
+        document.getElementById('spec').textContent = JSON.stringify(data, null, 2);
+      })
+      .catch(err => document.getElementById('spec').textContent = '加载失败: ' + err);
+  </script>
+</body>
+</html>
